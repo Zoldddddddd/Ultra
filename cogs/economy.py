@@ -4,80 +4,32 @@ from discord.ext import commands
 from datetime import date
 import config
 import database.db as db
-from utils.helpers import fmt_coins, fmt_balance
+from utils.helpers import fmt_balance, fmt_coins
 
 
 class Economy(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="balance", description="Check your coin balance.")
+    @app_commands.command(name="balance", description="Check your coin balance and stats.")
     async def balance(self, interaction: discord.Interaction):
         user = await db.ensure_user(interaction.user.id, config.STARTING_BALANCE)
+
+        deposit_addr = user.get("deposit_address", "N/A")
+        withdraw_addr = user.get("withdrawal_address") or "Not set — use /walletaddress"
+
         embed = discord.Embed(
-            title=f"💰 {interaction.user.display_name}'s Balance",
+            title=f"💰 {interaction.user.display_name}'s Account",
             color=config.COLOR_GOLD,
         )
         embed.add_field(name="Balance", value=fmt_balance(user["balance"]), inline=True)
         embed.add_field(name="Total Wagered", value=fmt_balance(user["total_wagered"]), inline=True)
         embed.add_field(name="Total Won", value=fmt_balance(user["total_won"]), inline=True)
+        embed.add_field(name="Deposit Address", value=f"`{deposit_addr}`", inline=False)
+        embed.add_field(name="Withdrawal Address", value=f"`{withdraw_addr}`", inline=False)
         embed.set_thumbnail(url=interaction.user.display_avatar.url)
-        await interaction.response.send_message(embed=embed)
-
-    @app_commands.command(name="deposit", description="Deposit coins into your account.")
-    @app_commands.describe(amount="Amount to deposit (min 1)")
-    async def deposit(self, interaction: discord.Interaction, amount: int):
-        if amount <= 0:
-            await interaction.response.send_message(
-                embed=discord.Embed(description="❌ Amount must be positive.", color=config.COLOR_ERROR),
-                ephemeral=True,
-            )
-            return
-
-        await db.ensure_user(interaction.user.id, config.STARTING_BALANCE)
-        new_bal = await db.update_balance(interaction.user.id, amount, "deposit")
-
-        embed = discord.Embed(
-            title="✅ Deposit Successful",
-            description=f"Deposited {fmt_coins(amount)} to your account.",
-            color=config.COLOR_SUCCESS,
-        )
-        embed.add_field(name="New Balance", value=fmt_balance(new_bal))
-        embed.set_footer(text="Note: This is a virtual currency for entertainment only.")
-        await interaction.response.send_message(embed=embed)
-
-    @app_commands.command(name="withdraw", description="Withdraw coins from your account.")
-    @app_commands.describe(amount="Amount to withdraw")
-    async def withdraw(self, interaction: discord.Interaction, amount: int):
-        if amount <= 0:
-            await interaction.response.send_message(
-                embed=discord.Embed(description="❌ Amount must be positive.", color=config.COLOR_ERROR),
-                ephemeral=True,
-            )
-            return
-
-        await db.ensure_user(interaction.user.id, config.STARTING_BALANCE)
-        balance = await db.get_balance(interaction.user.id)
-
-        if amount > balance:
-            await interaction.response.send_message(
-                embed=discord.Embed(
-                    description=f"❌ Insufficient balance. You have {fmt_coins(balance)}.",
-                    color=config.COLOR_ERROR,
-                ),
-                ephemeral=True,
-            )
-            return
-
-        new_bal = await db.update_balance(interaction.user.id, -amount, "withdraw")
-        embed = discord.Embed(
-            title="✅ Withdrawal Successful",
-            description=f"Withdrew {fmt_coins(amount)} from your account.",
-            color=config.COLOR_SUCCESS,
-        )
-        embed.add_field(name="New Balance", value=fmt_balance(new_bal))
-        embed.set_footer(text="Note: This is a virtual currency for entertainment only.")
-        await interaction.response.send_message(embed=embed)
+        embed.set_footer(text="Use /deposit to get ETH → coins  |  /withdraw to cash out")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @app_commands.command(name="daily", description="Claim your daily bonus coins.")
     async def daily(self, interaction: discord.Interaction):
@@ -139,9 +91,12 @@ class Economy(commands.Cog):
         else:
             lines = []
             for tx in txs:
+                ts = tx["timestamp"]
+                ts_str = ts.strftime("%m-%d %H:%M") if hasattr(ts, "strftime") else str(ts)[:16]
                 sign = "+" if tx["amount"] >= 0 else ""
                 lines.append(
-                    f"`{tx['timestamp'][:16]}` **{tx['type'].upper()}** {sign}{tx['amount']:,} 🪙 → bal: {tx['balance_after']:,}"
+                    f"`{ts_str}` **{tx['type'].upper()}** "
+                    f"{sign}{tx['amount']:,} 🪙 → bal: {tx['balance_after']:,}"
                 )
             embed.description = "\n".join(lines)
 

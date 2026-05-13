@@ -1,11 +1,19 @@
 import asyncio
+import logging
+
 import discord
 from discord.ext import commands
+
 import config
 import database.db as db
+from utils.deposit_monitor import DepositMonitor
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
+log = logging.getLogger("bot")
 
 COGS = [
     "cogs.economy",
+    "cogs.crypto",
     "cogs.coinflip",
     "cogs.dice",
     "cogs.limbo",
@@ -21,6 +29,7 @@ class GamblingBot(commands.Bot):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(command_prefix=config.PREFIX, intents=intents)
+        self.deposit_monitor: DepositMonitor | None = None
 
     async def setup_hook(self):
         await db.init_db()
@@ -30,16 +39,20 @@ class GamblingBot(commands.Bot):
         synced = await self.tree.sync()
         print(f"  ✓ Synced {len(synced)} slash commands")
 
+        self.deposit_monitor = DepositMonitor(self)
+        self.deposit_monitor.start()
+
     async def on_ready(self):
-        print(f"\n{'='*40}")
-        print(f"  Bot: {self.user} (ID: {self.user.id})")
-        print(f"  Guilds: {len(self.guilds)}")
-        print(f"  Games: Coinflip, Blackjack, Dice, Limbo, Mines, Dragon's Tower, Keno")
-        print(f"{'='*40}\n")
+        print(f"\n{'='*50}")
+        print(f"  Bot : {self.user} (ID: {self.user.id})")
+        print(f"  Servers : {len(self.guilds)}")
+        print(f"  Games   : Coinflip · Blackjack · Dice · Limbo · Mines · Dragon's Tower · Keno")
+        print(f"  Crypto  : ETH auto-deposit · auto-withdraw  ({config.ETH_NETWORK})")
+        print(f"{'='*50}\n")
         await self.change_presence(
             activity=discord.Activity(
                 type=discord.ActivityType.playing,
-                name="🎰 /coinflip /blackjack /mines",
+                name="🎰 /coinflip /blackjack /mines /deposit",
             )
         )
 
@@ -65,10 +78,15 @@ class GamblingBot(commands.Bot):
                 ephemeral=True,
             )
 
+    async def close(self):
+        if self.deposit_monitor:
+            self.deposit_monitor.stop()
+        await super().close()
+
 
 async def main():
     if not config.TOKEN:
-        print("ERROR: DISCORD_TOKEN not set in .env file!")
+        print("ERROR: DISCORD_TOKEN not set in .env")
         return
 
     bot = GamblingBot()
